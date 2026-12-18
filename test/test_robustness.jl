@@ -122,3 +122,36 @@ end
         @test default_tol(ForwardDiff.Dual{Nothing, FT, 2}).tol == val
     end
 end
+
+@testset "Tolerances do not exit early on small-magnitude residuals" begin
+    # A scale factor `k` far below `eps(FT)` must not trigger convergence at a wrong
+    # iterate for solution-based tolerances or for `ResidualTolerance` smaller than `eps`.
+    for (FT, k, x_tol) in ((Float32, 1.0f-12, 1.0f-5), (Float64, 1.0e-22, 1.0e-10))
+        f(x) = k * (x^2 - FT(4))
+        ff(x) = (k * (x^2 - FT(4)), k * FT(2) * x)
+        for tol in (
+            SolutionTolerance{FT}(x_tol),
+            RelativeSolutionTolerance{FT}(x_tol),
+            RelativeOrAbsoluteSolutionTolerance{FT}(x_tol, x_tol),
+            ResidualTolerance{FT}(k * x_tol),
+        )
+            # Direct predicate check: sub-epsilon nonzero residual must not pass,
+            # while exact zero must pass.
+            @test !tol(FT(1), FT(3), k * FT(-3))
+            @test tol(FT(1), FT(3), zero(FT))
+
+            for (method, fn) in (
+                (NewtonsMethodAD{FT}(FT(1)), f),
+                (NewtonsMethod{FT}(FT(1)), ff),
+                (BrentsMethod{FT}(FT(1), FT(3)), f),
+                (BisectionMethod{FT}(FT(1), FT(3)), f),
+                (RegulaFalsiMethod{FT}(FT(1), FT(3)), f),
+                (SecantMethod{FT}(FT(1), FT(3)), f),
+            )
+                sol = find_zero(fn, method, CompactSolution(), tol, 200)
+                @test sol.converged
+                @test abs(sol.root - FT(2)) < FT(10) * x_tol
+            end
+        end
+    end
+end

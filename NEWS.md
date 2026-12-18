@@ -3,6 +3,11 @@
 main
 -------
 
+- Replaced the unscaled `abs(y) < eps(typeof(y))` early-exit floor in `ResidualTolerance`,
+  `SolutionTolerance`, `RelativeSolutionTolerance`, and `RelativeOrAbsoluteSolutionTolerance`
+  with an exact-zero check `iszero(y)`. Previously, problems whose residual scale was below
+  `eps(FT)` (such as `Float32` residuals smaller than `~1.2e-7`) could report premature
+  convergence on the first iterate regardless of the requested tolerance.
 - CI: Buildkite runs Julia 1.13. GitHub Actions tests Julia 1.10 and 1.13, and
   the docs build on 1.13.
 

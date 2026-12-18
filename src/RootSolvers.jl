@@ -699,9 +699,10 @@ Abstract type for tolerance criteria in RootSolvers.jl.
 
 This is the base type for all tolerance types that define convergence criteria
 for root-finding algorithms. Each concrete tolerance type should implement
-the callable interface `(tol)(x1, x2, y)` for convergence checking. By convention, a
-tolerance also reports convergence when the residual `|y|` falls below the machine epsilon
-of its type, so an exact root is always detected regardless of the criterion.
+the callable interface `(tol)(x1, x2, y)` for convergence checking. By convention, the
+built-in tolerances also report convergence when `iszero(y)` (an exact zero residual),
+without applying an unscaled `eps(typeof(y))` floor that would trigger prematurely on
+residuals with small magnitude (for example, in `Float32` where `eps(Float32) ≈ 1.2e-7`).
 
 # Type Parameters
 - `FT`: The floating-point type for tolerance values (e.g., `Float64`, `Float32`).
@@ -724,7 +725,7 @@ struct MyTolerance{FT} <: AbstractTolerance{FT}
 end
 
 # Implement the required interface
-(tol::MyTolerance)(x1, x2, y) = abs(x2 - x1) < tol.threshold || abs(y) < eps(typeof(y))
+(tol::MyTolerance)(x1, x2, y) = (abs(x2 - x1) < tol.threshold) | iszero(y)
 
 # Use with find_zero
 sol = find_zero(x -> x^2 - 4, SecantMethod(1.0, 3.0), CompactSolution(), MyTolerance(1e-6))
@@ -737,8 +738,7 @@ Base.broadcastable(tol::AbstractTolerance) = Ref(tol)
     ResidualTolerance{FT} 
 
 A convergence criterion based on the absolute value of the residual (function value).
-The iteration stops when `|f(x)| < tol`, where `tol` is the specified tolerance (limited to 
-the machine epsilon of the function value type).
+The iteration stops when `|f(x)| < tol` or `f(x)` is exactly zero (`iszero(f(x))`).
 
 This tolerance is appropriate when you want to ensure that the function value is
 sufficiently close to zero, regardless of how close consecutive iterates are.
@@ -762,19 +762,16 @@ end
 """
     (tol::ResidualTolerance)(x1, x2, y)
 
-Evaluates residual tolerance, based on ``|f(x)|``, limiting the residual to the machine 
-epsilon of the function value type.
+Evaluates residual tolerance, based on ``|f(x)| < tol`` or an exact zero residual.
 """
-(tol::ResidualTolerance)(x1, x2, y) =
-    (abs(y) < tol.tol) | (abs(y) < eps(typeof(y)))
+(tol::ResidualTolerance)(x1, x2, y) = (abs(y) < tol.tol) | iszero(y)
 
 
 """
     SolutionTolerance{FT} 
 
 A convergence criterion based on the absolute difference between consecutive iterates.
-The iteration stops when `|x_{n+1} - x_n| < tol`, where `tol` is the specified tolerance.
-Convergence is also triggered if |f(x)| is smaller than the machine epsilon for the value type.
+The iteration stops when `|x_{n+1} - x_n| < tol` or `f(x)` is exactly zero (`iszero(f(x))`).
 
 This tolerance is appropriate when you want to ensure that consecutive iterates are
 sufficiently close, indicating that the solution has stabilized.
@@ -800,15 +797,14 @@ end
 
 Evaluates solution tolerance, based on ``|x2-x1|``
 """
-(tol::SolutionTolerance)(x1, x2, y) =
-    (abs(x2 - x1) < tol.tol) | (abs(y) < eps(typeof(y)))
+(tol::SolutionTolerance)(x1, x2, y) = (abs(x2 - x1) < tol.tol) | iszero(y)
 
 """
     RelativeSolutionTolerance{FT} 
 
 A convergence criterion based on the relative difference between consecutive iterates.
-The iteration stops when `|(x_{n+1} - x_n)/x_n| < tol`, where `tol` is the specified tolerance. 
-Convergence is also triggered if |f(x)| is smaller than the machine epsilon for the value type.
+The iteration stops when `|(x_{n+1} - x_n)/x_n| < tol` or `f(x)` is exactly zero
+(`iszero(f(x))`).
 
 This tolerance is appropriate when you want to ensure convergence relative to the magnitude of 
 the solution, which is useful when the root value might be very large or very small.
@@ -839,13 +835,14 @@ end
 Evaluates solution tolerance, based on ``|(x2-x1)/x1|``
 """
 (tol::RelativeSolutionTolerance)(x1, x2, y) =
-    (abs((x2 - x1) / x1) < tol.tol) | (abs(y) < eps(typeof(y)))
+    (abs((x2 - x1) / x1) < tol.tol) | iszero(y)
 
 """
     RelativeOrAbsoluteSolutionTolerance{FT} 
 
 A robust convergence criterion combining both relative and absolute tolerances.
-The iteration stops when either `|(x_{n+1} - x_n)/x_n| < rtol` OR `|x_{n+1} - x_n| < atol`.
+The iteration stops when `|(x_{n+1} - x_n)/x_n| < rtol`, `|x_{n+1} - x_n| < atol`,
+or `f(x)` is exactly zero (`iszero(f(x))`).
 
 This tolerance provides robust behavior across different scales of root values:
 - The relative tolerance `rtol` ensures accuracy for large roots.
@@ -879,7 +876,7 @@ on ``|(x2-x1)/x1| || |x2-x1|``
 (tol::RelativeOrAbsoluteSolutionTolerance)(x1, x2, y) =
     (abs((x2 - x1) / x1) < tol.rtol) |
     (abs(x2 - x1) < tol.atol) |
-    (abs(y) < eps(typeof(y)))
+    iszero(y)
 
 """
     NoTolerance{FT}
