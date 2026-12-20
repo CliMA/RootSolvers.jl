@@ -3,6 +3,9 @@
 main
 -------
 
+v1.1.1
+-------
+
 - Replaced the unscaled `abs(y) < eps(typeof(y))` early-exit floor in `ResidualTolerance`,
   `SolutionTolerance`, `RelativeSolutionTolerance`, and `RelativeOrAbsoluteSolutionTolerance`
   with an exact-zero check `iszero(y)`. Previously, problems whose residual scale was below
