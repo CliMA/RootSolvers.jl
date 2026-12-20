@@ -84,6 +84,12 @@ base_type(::Type{FT}) where {FT} = FT
 base_type(::Type{FT}) where {T, FT <: ForwardDiff.Dual{<:Any, T}} = base_type(T)
 base_type(::Type{FT}) where {T, FT <: AbstractArray{T}} = base_type(T)
 
+# Primal value of a (possibly nested) dual number; the identity for plain numbers. Solver
+# control flow is decided on primal values: comparisons, `sign`, and `iszero` of a dual
+# with zero primal value depend on its partials (and on the ForwardDiff version).
+@inline _primal(x) = x
+@inline _primal(x::ForwardDiff.Dual) = _primal(ForwardDiff.value(x))
+
 # Input types
 const FTypes = Union{Real, AbstractArray}
 
@@ -699,9 +705,9 @@ Abstract type for tolerance criteria in RootSolvers.jl.
 
 This is the base type for all tolerance types that define convergence criteria
 for root-finding algorithms. Each concrete tolerance type should implement
-the callable interface `(tol)(x1, x2, y)` for convergence checking. By convention, a
-tolerance also reports convergence when the residual `|y|` falls below the machine epsilon
-of its type, so an exact root is always detected regardless of the criterion.
+the callable interface `(tol)(x1, x2, y)` for convergence checking. By convention, the
+built-in tolerances other than [`NoTolerance`](@ref) also report convergence on an exact
+zero residual, `iszero(y)`.
 
 # Type Parameters
 - `FT`: The floating-point type for tolerance values (e.g., `Float64`, `Float32`).
@@ -724,7 +730,7 @@ struct MyTolerance{FT} <: AbstractTolerance{FT}
 end
 
 # Implement the required interface
-(tol::MyTolerance)(x1, x2, y) = abs(x2 - x1) < tol.threshold || abs(y) < eps(typeof(y))
+(tol::MyTolerance)(x1, x2, y) = (abs(x2 - x1) < tol.threshold) | iszero(y)
 
 # Use with find_zero
 sol = find_zero(x -> x^2 - 4, SecantMethod(1.0, 3.0), CompactSolution(), MyTolerance(1e-6))
@@ -737,8 +743,7 @@ Base.broadcastable(tol::AbstractTolerance) = Ref(tol)
     ResidualTolerance{FT} 
 
 A convergence criterion based on the absolute value of the residual (function value).
-The iteration stops when `|f(x)| < tol`, where `tol` is the specified tolerance (limited to 
-the machine epsilon of the function value type).
+The iteration stops when `|f(x)| < tol` or `f(x)` is exactly zero (`iszero(f(x))`).
 
 This tolerance is appropriate when you want to ensure that the function value is
 sufficiently close to zero, regardless of how close consecutive iterates are.
@@ -762,19 +767,16 @@ end
 """
     (tol::ResidualTolerance)(x1, x2, y)
 
-Evaluates residual tolerance, based on ``|f(x)|``, limiting the residual to the machine 
-epsilon of the function value type.
+Evaluates residual tolerance, based on ``|f(x)| < tol`` or an exact zero residual.
 """
-(tol::ResidualTolerance)(x1, x2, y) =
-    (abs(y) < tol.tol) | (abs(y) < eps(typeof(y)))
+(tol::ResidualTolerance)(x1, x2, y) = (abs(y) < tol.tol) | iszero(y)
 
 
 """
     SolutionTolerance{FT} 
 
 A convergence criterion based on the absolute difference between consecutive iterates.
-The iteration stops when `|x_{n+1} - x_n| < tol`, where `tol` is the specified tolerance.
-Convergence is also triggered if |f(x)| is smaller than the machine epsilon for the value type.
+The iteration stops when `|x_{n+1} - x_n| < tol` or `f(x)` is exactly zero (`iszero(f(x))`).
 
 This tolerance is appropriate when you want to ensure that consecutive iterates are
 sufficiently close, indicating that the solution has stabilized.
@@ -800,15 +802,14 @@ end
 
 Evaluates solution tolerance, based on ``|x2-x1|``
 """
-(tol::SolutionTolerance)(x1, x2, y) =
-    (abs(x2 - x1) < tol.tol) | (abs(y) < eps(typeof(y)))
+(tol::SolutionTolerance)(x1, x2, y) = (abs(x2 - x1) < tol.tol) | iszero(y)
 
 """
     RelativeSolutionTolerance{FT} 
 
 A convergence criterion based on the relative difference between consecutive iterates.
-The iteration stops when `|(x_{n+1} - x_n)/x_n| < tol`, where `tol` is the specified tolerance. 
-Convergence is also triggered if |f(x)| is smaller than the machine epsilon for the value type.
+The iteration stops when `|(x_{n+1} - x_n)/x_n| < tol` or `f(x)` is exactly zero
+(`iszero(f(x))`).
 
 This tolerance is appropriate when you want to ensure convergence relative to the magnitude of 
 the solution, which is useful when the root value might be very large or very small.
@@ -839,13 +840,14 @@ end
 Evaluates solution tolerance, based on ``|(x2-x1)/x1|``
 """
 (tol::RelativeSolutionTolerance)(x1, x2, y) =
-    (abs((x2 - x1) / x1) < tol.tol) | (abs(y) < eps(typeof(y)))
+    (abs((x2 - x1) / x1) < tol.tol) | iszero(y)
 
 """
     RelativeOrAbsoluteSolutionTolerance{FT} 
 
 A robust convergence criterion combining both relative and absolute tolerances.
-The iteration stops when either `|(x_{n+1} - x_n)/x_n| < rtol` OR `|x_{n+1} - x_n| < atol`.
+The iteration stops when `|(x_{n+1} - x_n)/x_n| < rtol`, `|x_{n+1} - x_n| < atol`,
+or `f(x)` is exactly zero (`iszero(f(x))`).
 
 This tolerance provides robust behavior across different scales of root values:
 - The relative tolerance `rtol` ensures accuracy for large roots.
@@ -879,7 +881,7 @@ on ``|(x2-x1)/x1| || |x2-x1|``
 (tol::RelativeOrAbsoluteSolutionTolerance)(x1, x2, y) =
     (abs((x2 - x1) / x1) < tol.rtol) |
     (abs(x2 - x1) < tol.atol) |
-    (abs(y) < eps(typeof(y)))
+    iszero(y)
 
 """
     NoTolerance{FT}
@@ -1805,7 +1807,11 @@ end
     push_history!(x_history, x, soltype)
     push_history!(y_history, y, soltype)
 
-    c = FT(1e-4) # Conservative Armijo constant
+    # The step limiter, line search, and perturbation floor below test primal values, so
+    # a dual-number solve takes the same path as the plain one and the accepted step keeps
+    # its partials. At an exact primal root, that step carries the implicit derivative.
+    PT = base_type(FT)
+    c = PT(1e-4) # Conservative Armijo constant
     for i in 1:maxiters
 
         Δx = y / y′ # Full Newton step
@@ -1822,17 +1828,20 @@ end
             # `sqrt(eps)` only if `x * sqrt(eps)` vanishes (x == 0, or x so subnormal
             # the product underflows), which would otherwise give a zero/NaN slope.
             h = x * sqrt(eps(FT))
-            h = ifelse(iszero(h), sqrt(eps(FT)), h)
+            h = ifelse(iszero(_primal(h)), FT(sqrt(eps(PT))), h)
             slope = (f_value_only(x + h) - y) / h
             Δx = y / slope
         end
 
         # --- Step Limiting for Robustness ---
-        max_step = FT(20) * (abs(x) + sqrt(eps(FT)))
-        Δx = sign(Δx) * min(abs(Δx), max_step)
+        # The bound is a primal quantity, so a limited step shifts the iterate by a
+        # constant and passes its partials through unchanged.
+        max_step = PT(20) * (abs(_primal(x)) + sqrt(eps(PT)))
+        Δx_primal = _primal(Δx)
+        Δx = ifelse(abs(Δx_primal) > max_step, FT(sign(Δx_primal) * max_step), Δx)
 
         # --- Backtracking Line Search ---
-        α = one(FT)
+        α = one(PT)
         x_new = x - α * Δx
         y_new = f_value_only(x_new)
         max_backtrack = 5
@@ -1842,8 +1851,10 @@ end
         # A non-finite trial must *continue* the search (shrink `α`), not stop it, so
         # that a step overshooting into a non-finite region can recover.
         while j < max_backtrack && (
-            ((!isfinite(y_new)) | (abs(y_new) > abs(y) * (FT(1) - c * α))) &
-            (α > eps(FT))
+            (
+                (!isfinite(y_new)) |
+                (abs(_primal(y_new)) > abs(_primal(y)) * (PT(1) - c * α))
+            ) & (α > eps(PT))
         )
             α /= 2
             x_new = x - α * Δx

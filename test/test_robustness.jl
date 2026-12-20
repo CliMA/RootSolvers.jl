@@ -122,3 +122,74 @@ end
         @test default_tol(ForwardDiff.Dual{Nothing, FT, 2}).tol == val
     end
 end
+
+@testset "Tolerances do not exit early on small-magnitude residuals" begin
+    # A scale factor `k` far below `eps(FT)` must not trigger convergence at a wrong
+    # iterate for solution-based tolerances or for `ResidualTolerance` smaller than `eps`.
+    for (FT, k, x_tol) in ((Float32, 1.0f-12, 1.0f-5), (Float64, 1.0e-22, 1.0e-10))
+        f(x) = k * (x^2 - FT(4))
+        ff(x) = (k * (x^2 - FT(4)), k * FT(2) * x)
+        for tol in (
+            SolutionTolerance{FT}(x_tol),
+            RelativeSolutionTolerance{FT}(x_tol),
+            RelativeOrAbsoluteSolutionTolerance{FT}(x_tol, x_tol),
+            ResidualTolerance{FT}(k * x_tol),
+        )
+            # Direct predicate check: sub-epsilon nonzero residual must not pass,
+            # while exact zero must pass.
+            @test !tol(FT(1), FT(3), k * FT(-3))
+            @test tol(FT(1), FT(3), zero(FT))
+
+            for (method, fn) in (
+                (NewtonsMethodAD{FT}(FT(1)), f),
+                (NewtonsMethod{FT}(FT(1)), ff),
+                # The bracket [1, 4] is asymmetric about the root, so that bisection
+                # does not land on the root exactly at its first midpoint.
+                (BrentsMethod{FT}(FT(1), FT(4)), f),
+                (BisectionMethod{FT}(FT(1), FT(4)), f),
+                (RegulaFalsiMethod{FT}(FT(1), FT(4)), f),
+                (SecantMethod{FT}(FT(1), FT(3)), f),
+            )
+                sol = find_zero(fn, method, CompactSolution(), tol, 200)
+                @test sol.converged
+                @test abs(sol.root - FT(2)) < FT(10) * x_tol
+            end
+        end
+    end
+end
+
+@testset "Newton keeps dual partials when a primal value is exactly zero" begin
+    for FT in (Float32, Float64)
+        # An initial guess at the exact root gives a residual with zero value and nonzero
+        # partials. The first Newton step then has zero primal and carries the implicit
+        # derivative dx/dp = -f_p / f_x, which step limiting and line search must keep.
+        for (g, dg, x0, p, dxdp) in (
+            ((x, p) -> x^2 - p^2, (x, p) -> 2x, FT(3), FT(3), FT(1)),
+            ((x, p) -> x^2 - p^2, (x, p) -> 2x, FT(-3), FT(3), FT(-1)),
+            ((x, p) -> x^3 - p, (x, p) -> 3x^2, FT(2), FT(8), FT(1) / 12),
+        )
+            root_ad(q) = find_zero(x -> g(x, q), NewtonsMethodAD(oftype(q, x0))).root
+            root_analytic(q) =
+                find_zero(x -> (g(x, q), dg(x, q)), NewtonsMethod(oftype(q, x0))).root
+            for root in (root_ad, root_analytic)
+                @test root(p) == x0
+                @test ForwardDiff.derivative(root, p) ≈ dxdp
+            end
+        end
+
+        # An initial guess with zero primal and nonzero partials, where f'(x0) = 0: the
+        # finite-difference fallback floors its perturbation on the primal, and the
+        # step-limited iterations that follow pass the partials through unamplified.
+        p = ForwardDiff.Dual{Nothing}(FT(3), one(FT))
+        sol = find_zero(
+            x -> (x^2 - p^2, 2x),
+            NewtonsMethod(p - FT(3)),
+            CompactSolution(),
+            ResidualTolerance{FT}(1e-4),
+            100,
+        )
+        @test sol.converged
+        @test ForwardDiff.value(sol.root) ≈ FT(3) rtol = FT(1e-4)
+        @test ForwardDiff.partials(sol.root, 1) ≈ FT(1) rtol = FT(1e-3)
+    end
+end
