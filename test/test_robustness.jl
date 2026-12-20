@@ -143,9 +143,11 @@ end
             for (method, fn) in (
                 (NewtonsMethodAD{FT}(FT(1)), f),
                 (NewtonsMethod{FT}(FT(1)), ff),
-                (BrentsMethod{FT}(FT(1), FT(3)), f),
-                (BisectionMethod{FT}(FT(1), FT(3)), f),
-                (RegulaFalsiMethod{FT}(FT(1), FT(3)), f),
+                # The bracket [1, 4] is asymmetric about the root, so that bisection
+                # does not land on the root exactly at its first midpoint.
+                (BrentsMethod{FT}(FT(1), FT(4)), f),
+                (BisectionMethod{FT}(FT(1), FT(4)), f),
+                (RegulaFalsiMethod{FT}(FT(1), FT(4)), f),
                 (SecantMethod{FT}(FT(1), FT(3)), f),
             )
                 sol = find_zero(fn, method, CompactSolution(), tol, 200)

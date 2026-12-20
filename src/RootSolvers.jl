@@ -706,9 +706,8 @@ Abstract type for tolerance criteria in RootSolvers.jl.
 This is the base type for all tolerance types that define convergence criteria
 for root-finding algorithms. Each concrete tolerance type should implement
 the callable interface `(tol)(x1, x2, y)` for convergence checking. By convention, the
-built-in tolerances also report convergence when `iszero(y)` (an exact zero residual),
-without applying an unscaled `eps(typeof(y))` floor that would trigger prematurely on
-residuals with small magnitude (for example, in `Float32` where `eps(Float32) ≈ 1.2e-7`).
+built-in tolerances other than [`NoTolerance`](@ref) also report convergence on an exact
+zero residual, `iszero(y)`.
 
 # Type Parameters
 - `FT`: The floating-point type for tolerance values (e.g., `Float64`, `Float32`).
