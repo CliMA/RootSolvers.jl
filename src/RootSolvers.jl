@@ -84,6 +84,12 @@ base_type(::Type{FT}) where {FT} = FT
 base_type(::Type{FT}) where {T, FT <: ForwardDiff.Dual{<:Any, T}} = base_type(T)
 base_type(::Type{FT}) where {T, FT <: AbstractArray{T}} = base_type(T)
 
+# Primal value of a (possibly nested) dual number; the identity for plain numbers. Solver
+# control flow is decided on primal values: comparisons, `sign`, and `iszero` of a dual
+# with zero primal value depend on its partials (and on the ForwardDiff version).
+@inline _primal(x) = x
+@inline _primal(x::ForwardDiff.Dual) = _primal(ForwardDiff.value(x))
+
 # Input types
 const FTypes = Union{Real, AbstractArray}
 
@@ -1802,7 +1808,11 @@ end
     push_history!(x_history, x, soltype)
     push_history!(y_history, y, soltype)
 
-    c = FT(1e-4) # Conservative Armijo constant
+    # The step limiter, line search, and perturbation floor below test primal values, so
+    # a dual-number solve takes the same path as the plain one and the accepted step keeps
+    # its partials. At an exact primal root, that step carries the implicit derivative.
+    PT = base_type(FT)
+    c = PT(1e-4) # Conservative Armijo constant
     for i in 1:maxiters
 
         Δx = y / y′ # Full Newton step
@@ -1819,17 +1829,20 @@ end
             # `sqrt(eps)` only if `x * sqrt(eps)` vanishes (x == 0, or x so subnormal
             # the product underflows), which would otherwise give a zero/NaN slope.
             h = x * sqrt(eps(FT))
-            h = ifelse(iszero(h), sqrt(eps(FT)), h)
+            h = ifelse(iszero(_primal(h)), FT(sqrt(eps(PT))), h)
             slope = (f_value_only(x + h) - y) / h
             Δx = y / slope
         end
 
         # --- Step Limiting for Robustness ---
-        max_step = FT(20) * (abs(x) + sqrt(eps(FT)))
-        Δx = sign(Δx) * min(abs(Δx), max_step)
+        # The bound is a primal quantity, so a limited step shifts the iterate by a
+        # constant and passes its partials through unchanged.
+        max_step = PT(20) * (abs(_primal(x)) + sqrt(eps(PT)))
+        Δx_primal = _primal(Δx)
+        Δx = ifelse(abs(Δx_primal) > max_step, FT(sign(Δx_primal) * max_step), Δx)
 
         # --- Backtracking Line Search ---
-        α = one(FT)
+        α = one(PT)
         x_new = x - α * Δx
         y_new = f_value_only(x_new)
         max_backtrack = 5
@@ -1839,8 +1852,10 @@ end
         # A non-finite trial must *continue* the search (shrink `α`), not stop it, so
         # that a step overshooting into a non-finite region can recover.
         while j < max_backtrack && (
-            ((!isfinite(y_new)) | (abs(y_new) > abs(y) * (FT(1) - c * α))) &
-            (α > eps(FT))
+            (
+                (!isfinite(y_new)) |
+                (abs(_primal(y_new)) > abs(_primal(y)) * (PT(1) - c * α))
+            ) & (α > eps(PT))
         )
             α /= 2
             x_new = x - α * Δx

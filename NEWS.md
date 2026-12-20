@@ -8,6 +8,12 @@ main
   with an exact-zero check `iszero(y)`. Previously, problems whose residual scale was below
   `eps(FT)` (such as `Float32` residuals smaller than `~1.2e-7`) could report premature
   convergence on the first iterate regardless of the requested tolerance.
+- Fixed derivatives through `NewtonsMethod` and `NewtonsMethodAD` for dual-number inputs
+  when a residual or step has an exactly zero primal value, such as an initial guess at the
+  exact root, where the returned derivative had the wrong sign (ForwardDiff 1) or was zero
+  (ForwardDiff 0.10). The step limiter, line search, and finite-difference fallback now
+  test primal values, and a limited step passes the partials through unchanged. Results
+  for plain floating-point inputs are unchanged.
 - CI: Buildkite runs Julia 1.13. GitHub Actions tests Julia 1.10 and 1.13, and
   the docs build on 1.13.
 
